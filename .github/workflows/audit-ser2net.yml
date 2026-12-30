@@ -24,8 +24,7 @@ jobs:
           from collections import defaultdict, Counter
 
           owner = "vinzcoyote"
-          packages = ["ser2net", "amd64-ser2net", "aarch64-ser2net"] + [
-              "ser2net/" + arch for arch in ("i386", "armv7", "aarch64", "amd64", "armhf")]
+          packages = ["ser2net", "amd64-ser2net", "aarch64-ser2net"]
           api = "https://api.github.com"
           gh = {"Authorization": "Bearer " + os.environ["GH_TOKEN"]}
           accept = ", ".join(["application/vnd.oci.image." + t + ".v1+json" for t in ("index", "manifest")] +
