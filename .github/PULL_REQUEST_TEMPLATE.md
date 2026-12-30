@@ -1,9 +1,5 @@
-# Proposed Changes
+## What changes in the catalog or workflows?
 
-> (Describe the changes and rationale behind them)
+## How was this verified?
 
-## Related Issues
-
-> ([Github link][autolink-references] to related issues or pull requests)
-
-[autolink-references]: https://help.github.com/articles/autolinked-references-and-urls/
+For changes to the app itself, use [addon-ha-ser2net](https://github.com/vinzcoyote/addon-ha-ser2net).

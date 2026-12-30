@@ -1,23 +1,7 @@
-# Contributing
+# Contributing to the Home Assistant catalog
 
-When contributing to our add-ons, please first discuss the change you wish
-to make via issue, email, or any other method with the owners of this repository
-before making a change.
+[vinzcoyote](https://github.com/vinzcoyote) maintains this catalog.
 
-## Issues and feature requests
+For changes to the ser2net app, its configuration or its documentation, open a pull request in [addon-ha-ser2net](https://github.com/vinzcoyote/addon-ha-ser2net). The [manual synchronization workflow](workflows/repository-updater.yaml) copies the app files into this catalog. See the [release guide](https://github.com/vinzcoyote/addon-ha-ser2net/blob/main/RELEASING.md).
 
-You've found a bug in the source code, a mistake in the documentation or maybe
-you'd like a new feature? You can help us by submitting an issue to our
-GitHub Repository. Before you create an issue, make sure you search
-the archive, maybe your question was already answered.
-
-Even better: You could submit a pull request with a fix / new feature!
-
-## Pull request process
-
-1. Search our repository for open or closed pull requests that relates
-   to your submission. You don't want to duplicate effort.
-
-1. You may merge the pull request in once you have the sign-off of two other
-   developers, or if you do not have permission to do that, you may request
-   the second reviewer to merge it for you.
+For catalog or workflow changes, check [existing pull requests](https://github.com/vinzcoyote/repository-edge/pulls) and submit a pull request against `vinzcoyote/repository-edge` on `main`. Describe how you verified the change without publishing a new release. Remove credentials and private data from logs.
