@@ -1,11 +1,6 @@
 name: Synchroniser ser2net
 on:
-  schedule:
-    - cron: '23 * * * *'
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/repository-updater.yaml']
 
 permissions:
   contents: read
@@ -58,12 +53,10 @@ jobs:
           test "$(yq -r '.slug' "$work/config.yaml")" = ser2net
           test "$(yq -o=json '.arch' "$work/config.yaml" | jq -c 'sort')" = '["aarch64","amd64"]'
           yq -i '.image = "ghcr.io/vinzcoyote/ser2net"' "$work/config.yaml"
-          if [[ "$current" != "$version" || "$GITHUB_EVENT_NAME" != schedule ]]; then
-            docker buildx imagetools inspect --raw "$image:$version" > "$work/index.json"
-            jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]' "$work/index.json"
-            fetch_file CHANGELOG.md "$release"
-            grep -Fxq "## $version" "$work/CHANGELOG.md"
-          fi
+          docker buildx imagetools inspect --raw "$image:$version" > "$work/index.json"
+          jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]' "$work/index.json"
+          fetch_file CHANGELOG.md "$release"
+          grep -Fxq "## $version" "$work/CHANGELOG.md"
 
           # Only take documentation from main when it still describes this version.
           docs=$release
