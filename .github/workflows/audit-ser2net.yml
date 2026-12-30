@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/audit-ser2net.yml']
+    paths: ['.github/workflows/audit-ser2net.yml', 'ser2net/config.yaml']
 
 permissions:
   contents: read
@@ -86,7 +86,7 @@ jobs:
               for key in queue:
                   try:
                       doc = read(base + "/manifests/" + key, headers)
-                      if pkg == "ser2net" and stable in tags[key] and "config" in doc:
+                      if pkg == "ser2net" and (stable in tags[key] or "1.0.0" in tags[key]) and "config" in doc:
                           # A single-platform manifest stores the architecture in the config blob.
                           blob = doc["config"]["digest"]
                           if not digest.fullmatch(blob):
@@ -130,12 +130,14 @@ jobs:
                               roots[node].add(label)
                               todo.extend(refs[node])
               if pkg == "ser2net":
-                  for tag in (stable, "latest"):
+                  for tag in dict.fromkeys((stable, "latest", "1.0.0")):
                       found = [key for key, labels in tags.items() if tag in labels]
                       if not found:
                           notes.append("Tag absent : " + tag)
                       for key in found:
                           archs = sorted({a for k in tags if tag in roots[k] for a in platforms[k]})
+                          if tag == stable and archs != ["amd64", "arm64"]:
+                              notes.append("Plateformes inattendues pour " + tag)
                           report.append("- `" + tag + "` : `" + key + "` · " + (", ".join(archs) or "architecture à vérifier"))
               counts = Counter()
               rows = []
