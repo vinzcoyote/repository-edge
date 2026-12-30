@@ -1,0 +1,164 @@
+name: Audit ser2net (lecture seule)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-ser2net.yml']
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Inventaire des images et dépendances GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64, os, json, re, time, urllib.request as http, urllib.parse as url
+          from urllib.error import HTTPError, URLError
+          from collections import defaultdict, Counter
+
+          owner = "vinzcoyote"
+          packages = ["ser2net", "amd64-ser2net", "aarch64-ser2net"] + [
+              "ser2net/" + arch for arch in ("i386", "armv7", "aarch64", "amd64", "armhf")]
+          api = "https://api.github.com"
+          gh = {"Authorization": "Bearer " + os.environ["GH_TOKEN"]}
+          accept = ", ".join(["application/vnd.oci.image." + t + ".v1+json" for t in ("index", "manifest")] +
+                             ["application/vnd.docker.distribution.manifest" + t + ".v2+json" for t in ("", ".list")])
+          digest = re.compile(r"sha256:[0-9a-f]{64}")
+          notes, report = [], []
+
+          def read(path, headers):
+              for attempt in range(3):
+                  try:
+                      with http.urlopen(http.Request(path, headers=headers), timeout=15) as res:
+                          return json.load(res)
+                  except (URLError, TimeoutError) as exc:
+                      if attempt == 2 or getattr(exc, "code", 500) < 500:
+                          raise
+                      time.sleep(2 ** attempt)
+
+          def inventory(pkg):
+              path = api + "/users/" + owner + "/packages/container/" + url.quote(pkg, safe="") + "/versions"
+              result = {}
+              for page in range(1, 101):
+                  endpoint = path + "?per_page=100&page=" + str(page)
+                  try:
+                      batch = read(endpoint, gh)
+                  except HTTPError:
+                      batch = read(endpoint, {})
+                  for item in batch:
+                      key = item["name"]
+                      if not digest.fullmatch(key):
+                          raise ValueError("Identifiant inattendu")
+                      result[key] = item["metadata"]["container"]["tags"]
+                  if len(batch) < 100:
+                      return result
+              raise ValueError("Pagination incomplète")
+
+          def scan(pkg, stable):
+              name = owner + "/" + pkg
+              base = "https://ghcr.io/v2/" + name
+              token = read("https://ghcr.io/token?" + url.urlencode(
+                  dict(service="ghcr.io", scope="repository:" + name + ":pull")), {})["token"]
+              headers = {"Authorization": "Bearer " + token, "Accept": accept}
+              try:
+                  tags = inventory(pkg)
+              except Exception as exc:
+                  notes.append(pkg + " : inventaire GitHub incomplet (" + str(exc) + ")")
+                  tags = {}
+                  for tag in read(base + "/tags/list?n=1000", headers).get("tags") or []:
+                      req = http.Request(base + "/manifests/" + url.quote(tag, safe=""), headers=headers, method="HEAD")
+                      with http.urlopen(req, timeout=15) as res:
+                          key = res.headers["Docker-Content-Digest"]
+                          if not key or not digest.fullmatch(key):
+                              raise ValueError("Digest absent")
+                          tags.setdefault(key, []).append(tag)
+              if not tags:
+                  raise ValueError("Inventaire vide")
+              refs, platforms, failed = defaultdict(set), defaultdict(set), set()
+              queue = list(tags)
+              for key in queue:
+                  try:
+                      doc = read(base + "/manifests/" + key, headers)
+                      for entry in doc.get("manifests", []) + ([doc["subject"]] if "subject" in doc else []):
+                          child = entry["digest"]
+                          if not digest.fullmatch(child):
+                              raise ValueError("Digest incorrect")
+                          refs[key].add(child)
+                          if child not in tags:
+                              tags[child] = []
+                              queue.append(child)
+                          arch = entry.get("platform", {}).get("architecture")
+                          if arch and arch != "unknown":
+                              platforms[key].add(arch)
+                      # Keep attachments and subjects together, including legacy signature tags.
+                      if "subject" in doc:
+                          refs[doc["subject"]["digest"]].add(key)
+                      for tag in tags[key]:
+                          match = re.match(r"sha256-([a-f0-9]{64})(?:[.].*)?$", tag)
+                          if match:
+                              target = "sha256:" + match[1]
+                              refs[target].add(key)
+                              refs[key].add(target)
+                  except Exception as exc:
+                      failed.add(key)
+                      notes.append(pkg + " " + key + " : " + str(exc))
+              roots = defaultdict(set)
+              for key, labels in tags.items():
+                  for label in labels:
+                      todo = [key]
+                      while todo:
+                          node = todo.pop()
+                          if label not in roots[node]:
+                              roots[node].add(label)
+                              todo.extend(refs[node])
+              if pkg == "ser2net":
+                  for tag in (stable, "latest"):
+                      found = [key for key, labels in tags.items() if tag in labels]
+                      if not found:
+                          notes.append("Tag absent : " + tag)
+                      for key in found:
+                          archs = sorted({a for k in tags if tag in roots[k] for a in platforms[k]})
+                          report.append("- `" + tag + "` : `" + key + "` · " + (", ".join(archs) or "architecture à vérifier"))
+              counts = Counter()
+              rows = []
+              for key, labels in tags.items():
+                  state = ("Lecture impossible" if key in failed else "Étiquetée" if labels else
+                           "Référencée" if roots[key] else "À examiner")
+                  counts[state] += 1
+                  rows.append("| `" + key + "` | " + ", ".join(labels) + " | " + state + " | " +
+                              ", ".join(sorted(roots[key] - set(labels))) + " |")
+              line = (f"{pkg} · {len(tags)} entrées · {counts['Étiquetée']} étiquetées · "
+                      f"{counts['Référencée']} sans étiquette référencées · {counts['À examiner']} à examiner · "
+                      f"{len(failed)} erreurs")
+              print(line, flush=True)
+              report.extend(["", "### " + line, "", "<details><summary>Inventaire</summary>", "",
+                             "| Digest | Étiquettes | État | Dépendance des étiquettes |", "|---|---|---|---|",
+                             *rows, "", "</details>", ""])
+
+          cfg = base64.b64decode(read(api + "/repos/vinzcoyote/repository-edge/contents/ser2net/config.yaml?ref=" +
+                                os.environ["GITHUB_SHA"], gh)["content"]).decode()
+          stable = re.search(r"^version:\s*['\"]?([\w.-]+)", cfg, re.M)[1]
+          if not re.search(r"^image:\s*ghcr.io/vinzcoyote/ser2net\s*$", cfg, re.M):
+              raise ValueError("Image de distribution modifiée, vérifier le périmètre")
+          report.extend(["# Audit ser2net en lecture seule", "", "Version HAOS du dépôt : `" + stable + "`.",
+                         "Toutes les étiquettes et leurs dépendances sont conservées. « À examiner » signifie qu’aucun lien depuis une étiquette du même package n’a été trouvé. Les usages directs par digest et les autres consommateurs restent inconnus. Aucune suppression autorisée par ce rapport.", ""])
+          for pkg in packages:
+              try:
+                  scan(pkg, stable)
+              except Exception as exc:
+                  notes.append(pkg + " : " + str(exc))
+          if notes:
+              report[1:1] = ["", "## Audit partiel", *["- " + n for n in notes[:30]], ""]
+          print("\n".join(report))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write("\n".join(report) + "\n")
+          if notes:
+              raise SystemExit("Audit partiel, voir le résumé")
+          PY
