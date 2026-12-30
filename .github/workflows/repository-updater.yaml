@@ -1,28 +1,103 @@
----
-name: Repository Updater
-
-# yamllint disable-line rule:truthy
+name: Synchroniser ser2net
 on:
-  repository_dispatch:
-    types:
-      - update
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/repository-updater.yaml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ser2net-store-sync
+  cancel-in-progress: false
 
 jobs:
-  update:
-    runs-on: ubuntu-latest
-
+  sync:
+    if: github.repository == 'vinzcoyote/repository-edge' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
     permissions:
       contents: write
-
+    outputs:
+      updated: ${{ steps.store.outputs.updated }}
+      revision: ${{ steps.store.outputs.revision }}
     steps:
-      - name: Run Repository Updater
-        uses: hassio-addons/repository-updater@v1
-        env:
-          GIT_AUTHOR_NAME: vinzcoyote
-          GIT_AUTHOR_EMAIL: 41898282+vinzcoyote@users.noreply.github.com
-          GIT_COMMITTER_NAME: vinzcoyote
-          GIT_COMMITTER_EMAIL: 41898282+vinzcoyote@users.noreply.github.com
+      - uses: actions/checkout@v6
         with:
-          addon: ser2net
-          repository: ${{ github.repository }}
-          token: ${{ secrets.UPDATER_TOKEN }}
+          ref: main
+      - name: Vérifier la release et synchroniser le catalogue HAOS
+        id: store
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream=vinzcoyote/addon-ha-ser2net
+          image=ghcr.io/vinzcoyote/ser2net
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          fetch_file() {
+            gh api "repos/$upstream/contents/ser2net/$1?ref=$2" \
+              -H 'Accept: application/vnd.github.raw+json' > "$work/$1"
+            test -s "$work/$1"
+          }
+
+          tag=$(gh api "repos/$upstream/releases/latest" --jq 'select(.draft == false and .prerelease == false) | .tag_name')
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version=${tag#v}
+          current=$(yq -r '.version' ser2net/config.yaml)
+          echo "HAOS $current, GitHub $tag"
+          test "$(printf '%s\n' "$current" "$version" | sort -V | tail -1)" = "$version"
+          release=$(gh api "repos/$upstream/commits/$tag" --jq .sha)
+          main=$(gh api "repos/$upstream/commits/main" --jq .sha)
+          fetch_file config.yaml "$release"
+          test "$(yq -r '.version' "$work/config.yaml")" = "$version"
+          test "$(yq -r '.slug' "$work/config.yaml")" = ser2net
+          test "$(yq -o=json '.arch' "$work/config.yaml" | jq -c 'sort')" = '["aarch64","amd64"]'
+          yq -i '.image = "ghcr.io/vinzcoyote/ser2net"' "$work/config.yaml"
+          if [[ "$current" != "$version" || "$GITHUB_EVENT_NAME" != schedule ]]; then
+            docker buildx imagetools inspect --raw "$image:$version" > "$work/index.json"
+            jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]' "$work/index.json"
+            fetch_file CHANGELOG.md "$release"
+            grep -Fxq "## $version" "$work/CHANGELOG.md"
+          fi
+
+          # Only take documentation from main when it still describes this version.
+          docs=$release
+          if [[ "$(gh api "repos/$upstream/contents/ser2net/config.yaml?ref=$main" -H 'Accept: application/vnd.github.raw+json' | yq -r '.version')" == "$version" ]]; then
+            docs=$main
+          elif [[ "$current" == "$version" ]]; then
+            echo "Documentation for a future release is not published."
+            exit 0
+          fi
+          fetch_file DOCS.md "$docs"
+          cp "$work/DOCS.md" ser2net/DOCS.md
+          if [[ "$current" != "$version" ]]; then
+            cp "$work/config.yaml" "$work/CHANGELOG.md" ser2net/
+            echo "updated=true" >> "$GITHUB_OUTPUT"
+          fi
+          git add -- ser2net/config.yaml ser2net/CHANGELOG.md ser2net/DOCS.md
+          if git diff --cached --quiet; then
+            echo "Catalogue déjà à jour." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git diff --cached --stat
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Sync ser2net $tag and documentation"
+          git push origin HEAD:main
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Catalogue HAOS synchronisé avec $tag." >> "$GITHUB_STEP_SUMMARY"
+
+  audit:
+    needs: sync
+    if: needs.sync.outputs.updated == 'true'
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/audit-ser2net.yml
+    with:
+      revision: ${{ needs.sync.outputs.revision }}

@@ -1,5 +1,10 @@
 name: Audit ser2net (lecture seule)
 on:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
   workflow_dispatch:
   push:
     branches: [main]
@@ -16,6 +21,7 @@ jobs:
     steps:
       - name: Inventaire des images et dépendances GHCR
         env:
+          STORE_REVISION: ${{ inputs.revision || github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY'
@@ -155,7 +161,7 @@ jobs:
                              *rows, "", "</details>", ""])
 
           cfg = base64.b64decode(read(api + "/repos/vinzcoyote/repository-edge/contents/ser2net/config.yaml?ref=" +
-                                os.environ["GITHUB_SHA"], gh)["content"]).decode()
+                                os.environ["STORE_REVISION"], gh)["content"]).decode()
           stable = re.search(r"^version:\s*['\"]?([\w.-]+)", cfg, re.M)[1]
           if not re.search(r"^image:\s*ghcr.io/vinzcoyote/ser2net\s*$", cfg, re.M):
               raise ValueError("Image de distribution modifiée, vérifier le périmètre")
