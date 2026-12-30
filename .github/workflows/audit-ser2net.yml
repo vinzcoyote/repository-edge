@@ -129,7 +129,7 @@ jobs:
                               roots[node].add(label)
                               todo.extend(refs[node])
               if pkg == "ser2net":
-                  for tag in dict.fromkeys((stable, "latest", "1.0.0")):
+                  for tag in dict.fromkeys((stable, "latest", "1.0.1", "1.0.0")):
                       found = [key for key, labels in tags.items() if tag in labels]
                       if not found:
                           notes.append("Tag absent : " + tag)
