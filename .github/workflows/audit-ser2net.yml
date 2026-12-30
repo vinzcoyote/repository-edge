@@ -19,7 +19,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY'
-          import base64, os, json, re, time, urllib.request as http, urllib.parse as url
+          import subprocess, base64, os, json, re, time, urllib.request as http, urllib.parse as url
           from urllib.error import HTTPError, URLError
           from collections import defaultdict, Counter
 
@@ -86,6 +86,17 @@ jobs:
               for key in queue:
                   try:
                       doc = read(base + "/manifests/" + key, headers)
+                      if pkg == "ser2net" and stable in tags[key] and "config" in doc:
+                          # A single-platform manifest stores the architecture in the config blob.
+                          blob = doc["config"]["digest"]
+                          if not digest.fullmatch(blob):
+                              raise ValueError("Config invalide")
+                          raw = subprocess.check_output(["curl", "-fsSL", "--proto", "=https", "--max-time", "25",
+                              "--retry", "2", "-H", "Authorization: Bearer " + token, base + "/blobs/" + blob])
+                          config = json.loads(raw)
+                          platforms[key].add(config["architecture"])
+                          report.append("- Image simple : " + config["os"] + "/" + config["architecture"] +
+                                        " · " + doc.get("mediaType", "type inconnu"))
                       for entry in doc.get("manifests", []) + ([doc["subject"]] if "subject" in doc else []):
                           child = entry["digest"]
                           if not digest.fullmatch(child):
@@ -108,7 +119,7 @@ jobs:
                               refs[key].add(target)
                   except Exception as exc:
                       failed.add(key)
-                      notes.append(pkg + " " + key + " : " + str(exc))
+                      notes.append(pkg + " " + key + " : " + type(exc).__name__)
               roots = defaultdict(set)
               for key, labels in tags.items():
                   for label in labels:
